@@ -65,7 +65,7 @@ bash scripts/dev.sh
 
 ## 設定
 
-設定經 `.env` 提供（見 [.env.example](./.env.example)）。密鑰只由後端讀取。
+後端設定經 `.env` 提供（見 [.env.example](./.env.example)）。模型及資料庫憑證只在後端使用，源站共用密鑰另設於 Worker Secret。
 
 | 變數 | 用途 |
 | --- | --- |
@@ -78,6 +78,8 @@ bash scripts/dev.sh
 | `LLM_MAX_CONCURRENCY` / `LLM_FALLBACK_CONCURRENCY` / `LLM_QUEUE_TIMEOUT_SECONDS` | 每程序模型併發上限及排隊逾時 |
 | `REDIS_URL` / `CACHE_PREFIX` | 可選 Redis 快取 |
 | `CORS_ORIGINS` | 允許的來源；API 另外預設接受 `https://hkpetmap.com` 及 `https://www.hkpetmap.com` |
+| `ORIGIN_SHARED_SECRET` / `ORIGIN_AUTH_REQUIRED` | Worker 與後端共用的源站憑證；Render 預設強制驗證。先部署 Worker，再配置及部署後端，見 [源站保護部署順序](./docs/ORIGIN_SECURITY.md) |
+| `MAX_REQUEST_BODY_BYTES` | 後端解析前的請求體上限，預設 1 MiB；Worker 同樣限制 1 MiB，包含分塊上傳 |
 | `PET_SNAPSHOT_PATH` / `SNAPSHOT_POLL_SECONDS` / `SYNC_CHECK_SECONDS` / `SNAPSHOT_MAX_AGE_SECONDS` | 快照位置、輪詢及同步週期 |
 
 沒有 Redis 時會使用程序內快取（多程序不共享）。共享同步鎖預設需要 Redis；單機開發可改用檔案鎖。

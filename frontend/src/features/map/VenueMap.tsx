@@ -15,7 +15,7 @@ import RestaurantPopup from '../../components/RestaurantPopup';
 import {FacilityGallery} from '../../components/FacilityPhotos';
 import { navigationUrl, safeExternal } from './venue-links';
 import type { PetPlace } from '../../api/client';
-import type { ParkingGroup } from '../../api/plans';
+import type { ParkingGroup, PlanParking } from '../../api/plans';
 import { restaurantColor } from './cuisine-colors';
 import {getPetAmenities, petAmenities} from './pet-amenities';
 import {clusterPlaces} from './map-clusters';
@@ -181,10 +181,25 @@ function PlaceMarker({place, related, active, offset=[0,0],onDismiss}: {place: P
     iconSize:[markerSize,markerSize],iconAnchor:[markerSize/2,markerSize/2],popupAnchor:[0,-markerSize/2-1],tooltipAnchor:[markerSize/2,0]});
   return <Marker ref={facilityRef} position={center} icon={markerIcon} title={placeName(place)} alt={placeName(place)} zIndexOffset={active?500:0}>{content}</Marker>;
 }
-function ParkingCoverage({groups,viewKey}: {groups: ParkingGroup[];viewKey:string}) {
+function PlanParkingMarker({parking:p,index,active,onDismiss}:{parking:PlanParking;index:number;active:boolean;onDismiss:(id:string)=>void}) {
+  const {language}=useLanguage();
+  const marker=useRef<LeafletMarker>(null);
+  useEffect(()=>{if(active)marker.current?.openPopup();},[active,p.id]);
+  const name=language==='en'?(p.name_en||p.name):p.name;
+  const url=safeExternal(p.navigation_url)||`https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}&travelmode=driving`;
+  return <Marker ref={marker} position={[p.latitude,p.longitude]} zIndexOffset={700} icon={divIcon({className:'facility-map-icon',html:`<span class="parking-map-pin">P${index+1}</span>`,iconSize:[35,29],iconAnchor:[17,14]})} title={name} alt={name}>
+    <Tooltip>{name}</Tooltip><Popup autoPanPaddingTopLeft={[20,90]} autoPanPaddingBottomRight={[80,window.innerWidth<800?Math.round(window.innerHeight*.46)+30:30]} eventHandlers={{remove:()=>onDismiss(p.id)}}><div className="parking-popup"><span className="pet-kicker">{language==='en'?'PARK & EXPLORE':'停車出遊'}</span><h3>{name}</h3>
+      <p>{language==='en'?(p.address_en||p.address):p.address}</p>{p.fee_summary&&<p>{p.fee_summary}</p>}
+      <p>{p.stale||p.vacancy_status==='stale'?(language==='en'?'Vacancy data is out of date':'空位資料已過期'):p.vacancy!=null?`${p.vacancy} ${language==='en'?'spaces reported':'個空位'}`:(language==='en'?'Vacancy not available':'未有空位資料')}</p>
+      <a href={url} target="_blank" rel="noopener noreferrer">{language==='en'?'Drive to this car park ↗':'導航去呢個停車場 ↗'}</a>
+    </div></Popup>
+  </Marker>;
+}
+
+function ParkingCoverage({groups,viewKey,activePlaceId,onDismiss}: {groups: ParkingGroup[];viewKey:string;activePlaceId?:string;onDismiss:(id:string)=>void}) {
   const map = useMap();
   const {language} = useLanguage();
-  const signature=groups.map(g=>`${g.parking.id}:${g.parking.latitude}:${g.parking.longitude}`).join('|');
+  const signature=groups.map(g=>`${g.parking.id}:${g.parking.latitude}:${g.parking.longitude}:${g.radius_m}`).join('|');
   useEffect(()=>{
     if (!groups.length) return;
     const bounds=latLngBounds([]);
@@ -207,17 +222,10 @@ function ParkingCoverage({groups,viewKey}: {groups: ParkingGroup[];viewKey:strin
     return ()=>{map.off('resize',resize);window.removeEventListener('resize',resize);window.clearTimeout(resizeTimer);};
   },[map,signature,viewKey]);
   return <>{groups.map((group,index)=>{
-    const p=group.parking, name=language==='en'?(p.name_en||p.name):p.name;
-    const url=safeExternal(p.navigation_url)||`https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}&travelmode=driving`;
+    const p=group.parking;
     return <Circle key={p.id+index} center={[p.latitude,p.longitude]} radius={group.radius_m||1000} pathOptions={{color:'#557b85',weight:1.5,dashArray:'6 6',fillColor:'#7c9c85',fillOpacity:.065}}>
       <Tooltip sticky>{language==='en'?'1 km around parking':'停車場周邊一公里'}</Tooltip>
-      <Marker position={[p.latitude,p.longitude]} zIndexOffset={700} icon={divIcon({className:'facility-map-icon',html:`<span class="parking-map-pin">P${index+1}</span>`,iconSize:[35,29],iconAnchor:[17,14]})} title={name} alt={name}>
-        <Tooltip>{name}</Tooltip><Popup><div className="parking-popup"><span className="pet-kicker">{language==='en'?'PARK & EXPLORE':'停車出遊'}</span><h3>{name}</h3>
-          <p>{language==='en'?(p.address_en||p.address):p.address}</p>{p.fee_summary&&<p>{p.fee_summary}</p>}
-          <p>{p.stale||p.vacancy_status==='stale'?(language==='en'?'Vacancy data is out of date':'空位資料已過期'):p.vacancy!=null?`${p.vacancy} ${language==='en'?'spaces reported':'個空位'}`:(language==='en'?'Vacancy not available':'未有空位資料')}</p>
-          <a href={url} target="_blank" rel="noopener noreferrer">{language==='en'?'Drive to this car park ↗':'導航去呢個停車場 ↗'}</a>
-        </div></Popup>
-      </Marker>
+      <PlanParkingMarker parking={p} index={index} active={activePlaceId===p.id} onDismiss={onDismiss}/>
     </Circle>;
   })}</>;
 }
@@ -251,7 +259,7 @@ function VisiblePlaces({places,activePlace,cluster=true,onDismiss}:{places:PetPl
 
 export default function VenueMap({places,activePlace,viewKey,parkingGroups=[],onDismiss}:{places:PetPlace[];activePlace:PetPlace|null;viewKey:string;parkingGroups?:ParkingGroup[];onDismiss:(id:string)=>void}) {
   return <MapContainer center={[22.3193,114.1694]} zoom={11} zoomControl={false} scrollWheelZoom className="venue-map">
-    <MinimalBasemap/><MapView viewKey={viewKey}/><ParkingCoverage groups={parkingGroups} viewKey={viewKey}/><ZoomControl position="topright"/><LocateButton/>
+    <MinimalBasemap/><MapView viewKey={viewKey}/><ParkingCoverage groups={parkingGroups} viewKey={viewKey} activePlaceId={activePlace?.id} onDismiss={onDismiss}/><ZoomControl position="topright"/><LocateButton/>
     <VisiblePlaces places={places} activePlace={activePlace} cluster={!viewKey.startsWith('plan:')} onDismiss={onDismiss}/>
   </MapContainer>;
 }

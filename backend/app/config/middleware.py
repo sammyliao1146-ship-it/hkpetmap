@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from backend.app.config.settings import Settings
 from backend.app.config.request_security import is_secret_probe
+from backend.app.config.origin_security import OriginSecurityMiddleware
 
 logger = logging.getLogger("hkpet.access")
 RATE_LIMITED_PATHS = ("/assistant/chat", "/assistant/chat/stream", "/assistant/prefill", "/plans")
@@ -59,3 +60,5 @@ def register_middleware(app: FastAPI, settings: Settings, api_prefix: str) -> No
     app.add_middleware(CORSMiddleware, allow_origins=origins,
                        allow_methods=["GET", "POST"], allow_headers=["Content-Type"],
                        expose_headers=["X-Request-ID"])
+    # Last registered runs first, before CORS, rate limiting and JSON parsing.
+    app.add_middleware(OriginSecurityMiddleware, settings=settings, api_prefix=api_prefix)

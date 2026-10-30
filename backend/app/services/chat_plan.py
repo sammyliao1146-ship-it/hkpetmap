@@ -87,5 +87,5 @@ async def chat_plan(payload, container, decision, routing):
                         origin=payload.origin,language=payload.language)
     plan=await create_plan(container,request)
     return ChatResponse(answer=render_plan(plan,payload.language,assumed_date=preferences.date is None),
-                        model=plan.get('model') or 'saved-data',routing=routing,sources=plan['sources'],
+                        model=plan.get('model') or 'saved-data',routing=routing,sources=plan['sources'],plan=plan,
                         places=[{'id':p['id'],'name':name(p,payload.language=='en')} for p in plan['map_places']])

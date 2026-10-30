@@ -9,7 +9,7 @@ function harness(makeResponse=()=>Response.json({items:['public']},{headers:{'Ca
   globalThis.caches={default:{async match(req){return rows.get(req.url)?.clone()},async put(req,res){rows.set(req.url,res)}}};
   globalThis.fetch=async()=>{upstream++;return makeResponse()};
   const ctx={waitUntil(p){pending.push(p)}};
-  return {async get(path,init){const result=await worker.fetch(new Request('https://hkpetmap.com'+path,init),{},ctx);await Promise.all(pending);return result},count:()=>upstream,rows};
+  return {async get(path,init){const result=await worker.fetch(new Request('https://hkpetmap.com'+path,init),{ORIGIN_SHARED_SECRET:'test-worker-secret-'.repeat(3)},ctx);await Promise.all(pending);return result},count:()=>upstream,rows};
 }
 
 test('public GET is reused, query/language keys stay distinct and validators return 304',async()=>{
@@ -45,7 +45,7 @@ test('secret probes are rejected before any origin or static asset fetch',async(
   const cases=JSON.parse(readFileSync(new URL('../../backend/tests/secret-probes.json',import.meta.url),'utf8'));
   let upstream=0,assets=0;
   globalThis.fetch=async()=>{upstream++;return Response.json({ok:true})};
-  const env={ASSETS:{fetch:async()=>{assets++;return new Response('public asset')}}};
+  const env={ORIGIN_SHARED_SECRET:'test-worker-secret-'.repeat(3),ASSETS:{fetch:async()=>{assets++;return new Response('public asset')}}};
   const ctx={waitUntil(){}};
   for(const path of cases.blocked){
     assert.equal(isSecretProbe(path),true,path);

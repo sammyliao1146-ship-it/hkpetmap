@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -50,3 +50,6 @@ class ChatResponse(BaseModel):
     sources: list[KnowledgeSource] = Field(default_factory=list)
     degraded: bool = False
     places: list[PlaceRef] = Field(default_factory=list)
+    # Only the server-validated outing service supplies this payload. General
+    # Agent prose and tool output must never be parsed into map geometry.
+    plan: dict[str, Any] | None = None

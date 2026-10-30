@@ -1,4 +1,5 @@
 import {readChatEvents} from './sse-reader';
+import type {TripPlan} from './plans';
 export interface SourceStatus { key: string; label: string; url: string; status: string; count: number; fetched_at: string | null; message: string; skipped: number; }
 export interface MallPolicy {
   tier: 'on_leash_full'|'designated_zone'|'carrier_only'|'unknown';
@@ -87,7 +88,7 @@ export const newChatSession = () => { sessionId = crypto.randomUUID(); };
 export const chat = (message: string, history: ChatMessage[] = [], language: 'zh-Hant'|'en' = 'zh-Hant', origin?:ChatOrigin|null) => request<ChatResult>('/assistant/chat', {
   method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message,history,language,session_id:sessionId,...(origin?{origin}:{})}),
 });
-export interface ChatResult {answer: string; model: string; sources?: {title:string;url:string}[]; places?: {id:string;name:string}[]; degraded?: boolean}
+export interface ChatResult {answer: string; model: string; sources?: {title:string;url:string}[]; places?: {id:string;name:string}[]; degraded?: boolean; plan?:TripPlan|null}
 export async function chatStream(message: string, history: ChatMessage[], language: 'zh-Hant'|'en', origin: ChatOrigin|null|undefined, onDelta: (text:string)=>void): Promise<ChatResult> {
   const response = await fetch('/api/v1/assistant/chat/stream', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message,history,language,session_id:sessionId,...(origin?{origin}:{})}),

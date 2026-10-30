@@ -1,4 +1,5 @@
 import {isSecretProbe} from './request-security.js';
+import {boundedRequestBody, ORIGIN_HEADER, rejectedRequest} from './origin-security.js';
 
 const API_ORIGIN = "https://hkpetmap.onrender.com";
 const PUBLIC_TTLS = new Map([
@@ -27,6 +28,15 @@ export default {
       }});
     }
     if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
+      if (!env.ORIGIN_SHARED_SECRET || env.ORIGIN_SHARED_SECRET.length < 32) {
+        return rejectedRequest(503, 'Origin protection is not configured');
+      }
+      let body;
+      try { body = await boundedRequestBody(request); }
+      catch (error) {
+        if (error instanceof Response) return error;
+        return rejectedRequest(400, 'Unable to read request body');
+      }
       const upstream = new URL(request.url);
       upstream.protocol = "https:";
       upstream.hostname = new URL(API_ORIGIN).hostname;
@@ -40,7 +50,12 @@ export default {
         const cached = await caches.default.match(key);
         if (cached) return browserResponse(cached, request);
       }
-      const response = await fetch(new Request(upstream, request));
+      const headers = new Headers(request.headers);
+      // Always replace caller input. This credential never appears in browser code.
+      headers.set(ORIGIN_HEADER, env.ORIGIN_SHARED_SECRET);
+      const response = await fetch(new Request(upstream, {
+        method:request.method, headers, body, redirect:'manual', signal:request.signal,
+      }));
       const policy = response.headers.get("Cache-Control") || "";
       if (eligible && response.status === 200 &&
           response.headers.get("Content-Type")?.includes("application/json") &&

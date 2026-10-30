@@ -16,6 +16,9 @@ class Settings:
     cors_origins: list[str]
     database_url: str = field(default="", repr=False)
     trace_admin_token: str = field(default="", repr=False)
+    origin_shared_secret: str = field(default="", repr=False)
+    origin_auth_required: bool = False
+    max_request_body_bytes: int = 1_048_576
     agent_tool_transport: str = "function"
     redis_url: str = "redis://127.0.0.1:6379/0"
     cache_prefix: str = "hkpet"
@@ -43,6 +46,10 @@ class Settings:
     web_search_base_url: str = ''
 
     def __post_init__(self):
+        if self.origin_shared_secret and (len(self.origin_shared_secret) < 32 or not self.origin_shared_secret.isascii()):
+            raise ValueError('ORIGIN_SHARED_SECRET must contain at least 32 ASCII characters')
+        if not 1 <= self.max_request_body_bytes <= 16_777_216:
+            raise ValueError('MAX_REQUEST_BODY_BYTES must be between 1 byte and 16 MiB')
         if min(self.snapshot_poll_seconds,self.sync_check_seconds,self.snapshot_max_age_seconds)<=0:
             raise ValueError('Snapshot polling, sync check and maximum age must be positive')
         if self.chat_rate_limit < 1 or self.chat_rate_hard_limit < self.chat_rate_limit:
@@ -67,6 +74,9 @@ def get_settings() -> Settings:
     return Settings(
         database_url=os.getenv("DATABASE_URL", ""),
         trace_admin_token=os.getenv("TRACE_ADMIN_TOKEN", ""),
+        origin_shared_secret=os.getenv('ORIGIN_SHARED_SECRET', ''),
+        origin_auth_required=os.getenv('ORIGIN_AUTH_REQUIRED', os.getenv('RENDER', 'false')).lower() in {'true','1','yes'},
+        max_request_body_bytes=int(os.getenv('MAX_REQUEST_BODY_BYTES', '1048576')),
         agent_tool_transport=os.getenv("AGENT_TOOL_TRANSPORT", "function"),
         snapshot_path=os.getenv('PET_SNAPSHOT_PATH') or None,
         snapshot_poll_seconds=float(os.getenv('SNAPSHOT_POLL_SECONDS','30')),

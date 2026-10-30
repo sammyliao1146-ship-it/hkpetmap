@@ -115,7 +115,7 @@ def test_http_and_sse_success_error_and_private_trace_lookup(tmp_path,monkeypatc
         await observed_response('intent_classifier','test',call)
         if payload.message=='error':raise HTTPException(503,'Unavailable')
         if on_delta:await on_delta('Answer')
-        return ChatResponse(answer='Answer',model='test')
+        return ChatResponse(answer='Answer',model='test',plan={'id':'validated-plan','parking_groups':[], 'map_places':[]} if payload.message=='plan' else None)
     monkeypatch.setattr('backend.app.routers.assistant._handle',handle)
     try:
         with TestClient(app) as api:
@@ -146,6 +146,13 @@ def test_http_and_sse_success_error_and_private_trace_lookup(tmp_path,monkeypatc
                 assert store.rows[-1]['metrics']['model_calls']==1
                 assert store.rows[-1]['status']=='error'
             assert api.get('/api/v1/assistant/conversations/test_session',headers=auth).json()['turns']
+            # Both wire formats must preserve structured plans, without exposing
+            # the private trace ID, token counts or database metadata again.
+            for endpoint in ['/assistant/chat','/assistant/chat/stream']:
+                result=api.post('/api/v1'+endpoint,json={'message':'plan','session_id':'test_session'})
+                data=result.json() if endpoint.endswith('/chat') else json.loads(result.text.split('data: ')[-1])
+                assert data['plan']=={'id':'validated-plan','parking_groups':[],'map_places':[]}
+                assert not {'trace_id','metrics','spans'} & data.keys()
     finally:
         del app.state.container
 

@@ -16,7 +16,8 @@ const interests: [PlanInterest, string, string][] = [
 ];
 const todayHK = () => new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Hong_Kong', year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date());
 
-export default function PlanPanel({onPlanChange, onSelectPlace, cuisineOptions}: {
+export default function PlanPanel({plan, onPlanChange, onSelectPlace, cuisineOptions}: {
+  plan: TripPlan | null;
   onPlanChange: (plan: TripPlan | null) => void;
   onSelectPlace: (place: PetPlace) => void;
   cuisineOptions: string[];
@@ -28,7 +29,6 @@ export default function PlanPanel({onPlanChange, onSelectPlace, cuisineOptions}:
   const [selected, setSelected] = useState<PlanInterest[]>(['park']);
   const [cuisine, setCuisine] = useState('');
   const [random, setRandom] = useState(false);
-  const [plan, setPlan] = useState<TripPlan | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const controller = useRef<AbortController | null>(null);
@@ -44,7 +44,7 @@ export default function PlanPanel({onPlanChange, onSelectPlace, cuisineOptions}:
     setPending(true); setError('');
     try {
       const result = await createPlan({date, region, interests:selected, cuisine, random, language}, request.signal);
-      setPlan(result); onPlanChange(result);
+      onPlanChange(result);
     } catch (reason) {
       if (!request.signal.aborted) setError(errorText(reason instanceof Error ? reason.message : 'Unable to create a plan. Please try again.'));
     } finally { if (!request.signal.aborted) setPending(false); }

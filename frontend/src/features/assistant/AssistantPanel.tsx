@@ -3,6 +3,7 @@ import { chatStream, newChatSession, prefillNearby, type ChatOrigin, type ChatMe
 import Icon from '../../components/Icon';
 import AssistantAnswer from './AssistantAnswer';
 import { useLanguage } from '../../language';
+import type {TripPlan} from '../../api/plans';
 
 const suggestions = [
   {label:'搵狗友善餐廳',question:'我想帶狗去九龍城飲咖啡，幫我搵有資料來源嘅餐廳。'},
@@ -10,13 +11,13 @@ const suggestions = [
   {label:'帶狗點樣搭車',question:'我星期日想帶狗出街，有咩攜寵交通服務？有咩條件要留意？'},
 ];
 
-export default function AssistantPanel({ open, onOpen, onClose, onShowPlace }: { open: boolean; onOpen: () => void; onClose: () => void; onShowPlace: (id: string) => void }) {
+export default function AssistantPanel({ open, onOpen, onClose, onShowPlace, onShowPlan }: { open: boolean; onOpen: () => void; onClose: () => void; onShowPlace: (id: string, plan?:TripPlan) => void; onShowPlan:(plan:TripPlan)=>void }) {
   const { language, tx, errorText } = useLanguage();
   const [message, setMessage] = useState('');
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState('');
   const [draft, setDraft] = useState('');
-  const [turns, setTurns] = useState<{question:string;answer:string;sourceUrls:string[];places:{id:string;name:string}[]}[]>([]);
+  const [turns, setTurns] = useState<{question:string;answer:string;sourceUrls:string[];places:{id:string;name:string}[];plan?:TripPlan|null}[]>([]);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [origin,setOrigin]=useState<ChatOrigin|null>(null);
@@ -61,8 +62,9 @@ export default function AssistantPanel({ open, onOpen, onClose, onShowPlace }: {
       let streamed='';
       const response=await chatStream(text, history, language, origin, delta=>{streamed+=delta;setDraft(streamed);});
       const reply=response.answer;
-      setTurns(previous => [...previous, { question: text, answer: reply, sourceUrls: (response.sources||[]).map(s=>s.url), places: response.places||[] }].slice(-50));
-      if(response.places?.length)onShowPlace(response.places[0].id);
+      setTurns(previous => [...previous, { question: text, answer: reply, sourceUrls: (response.sources||[]).map(s=>s.url), places: response.places||[], plan:response.plan }].slice(-50));
+      if(response.plan)onShowPlan(response.plan);
+      else if(response.places?.length)onShowPlace(response.places[0].id);
       setQuestion('');setDraft('');
       setHistory(previous => [...previous, { role: 'user' as const, content: text }, { role: 'assistant' as const, content: reply.slice(0, 8000) }].slice(-8));
     }
@@ -76,7 +78,7 @@ export default function AssistantPanel({ open, onOpen, onClose, onShowPlace }: {
       <div className="assistant-body">
         <div className="assistant-welcome"><span className="eyebrow">{tx('一齊帶毛孩出街')}</span><h3>{tx('今日想帶毛孩去邊？')}</h3><p>{tx('話我知地區、日期同毛孩需要，幫你搵餐廳、設施同課程。')}</p></div>
         {!question && turns.length===0 && <div className="suggestion-list">{suggestions.map(item => <button key={item.label} onClick={() => { setMessage(tx(item.question)); inputRef.current?.focus(); }}>{tx(item.label)}<span>↗</span></button>)}</div>}
-        {turns.map((turn,index) => <div key={index}><div className="user-message">{turn.question}</div><div className="assistant-message"><AssistantAnswer text={turn.answer} sourceUrls={turn.sourceUrls} />{turn.places.length>0 && <div className="assistant-places">{turn.places.map(place=><button type="button" key={place.id} onClick={()=>onShowPlace(place.id)}><Icon name="pin" size={13}/>{place.name}</button>)}</div>}</div></div>)}
+        {turns.map((turn,index) => <div key={index}><div className="user-message">{turn.question}</div><div className="assistant-message"><AssistantAnswer text={turn.answer} sourceUrls={turn.sourceUrls} />{turn.plan && <div className="assistant-places"><button type="button" onClick={()=>onShowPlan(turn.plan!)}><Icon name="trail" size={13}/>{language==='en'?'Show plan on map':'喺地圖睇行程'}</button></div>}{turn.places.length>0 && <div className="assistant-places">{turn.places.map(place=><button type="button" key={place.id} onClick={()=>onShowPlace(place.id,turn.plan||undefined)}><Icon name="pin" size={13}/>{place.name}</button>)}</div>}</div></div>)}
         {question && <div className="user-message">{question}</div>}
         {pending && !draft && <div className="assistant-message thinking" role="status"><span /><span /><span /><span className="sr-only">{tx('助手諗緊')}</span></div>}
         {pending && draft && <div className="assistant-message" role="status">{draft}</div>}

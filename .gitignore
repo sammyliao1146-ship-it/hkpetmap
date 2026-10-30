@@ -221,6 +221,9 @@ __marimo__/
 
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
+.wrangler/
 .venv/
 *.py[cod]
 node_modules/

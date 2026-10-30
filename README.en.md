@@ -65,7 +65,7 @@ If you already have a `.env`, do not overwrite it with the example.
 
 ## Configuration
 
-Settings come from `.env` (see [.env.example](./.env.example)). Keys are read only by the backend.
+Backend settings come from `.env` (see [.env.example](./.env.example)). Model and database credentials stay on the backend; the shared origin credential is also configured as a Worker Secret.
 
 | Variable | Purpose |
 | --- | --- |
@@ -78,6 +78,8 @@ Settings come from `.env` (see [.env.example](./.env.example)). Keys are read on
 | `LLM_MAX_CONCURRENCY` / `LLM_FALLBACK_CONCURRENCY` / `LLM_QUEUE_TIMEOUT_SECONDS` | Per-process model concurrency and queue timeout |
 | `REDIS_URL` / `CACHE_PREFIX` | Optional Redis cache |
 | `CORS_ORIGINS` | Allowed origins; the API also accepts `https://hkpetmap.com` and `https://www.hkpetmap.com` by default |
+| `ORIGIN_SHARED_SECRET` / `ORIGIN_AUTH_REQUIRED` | Shared Worker/backend origin credential; required by default on Render. Deploy the Worker first, then configure and deploy the backend; see [rollout instructions](./docs/ORIGIN_SECURITY.md) |
+| `MAX_REQUEST_BODY_BYTES` | Backend pre-parse body limit, 1 MiB by default; the Worker also enforces 1 MiB, including chunked uploads |
 | `PET_SNAPSHOT_PATH` / `SNAPSHOT_POLL_SECONDS` / `SYNC_CHECK_SECONDS` / `SNAPSHOT_MAX_AGE_SECONDS` | Snapshot location, polling and sync intervals |
 
 Without Redis the app uses an in-process cache, which is not shared between processes. The default shared sync lock requires Redis; use a file lock for single-machine development.

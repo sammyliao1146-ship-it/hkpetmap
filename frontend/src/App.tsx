@@ -112,15 +112,20 @@ function AppContent() {
   const total=mode==='plan'?mapPlaces.length:isActivities?filteredActivities.length:filteredPlaces.length;
   useEffect(()=>{
     if(!pendingPlaceId)return;
-    const target=filteredPlaces.find(p=>p.id===pendingPlaceId);
+    const target=(mode==='plan'?tripPlan?.map_places||[]:filteredPlaces).find(p=>p.id===pendingPlaceId);
     if(target){setActivePlace(target);setPendingPlaceId(null);}
-  },[pendingPlaceId,filteredPlaces]);
+  },[pendingPlaceId,filteredPlaces,mode,tripPlan]);
   function changeMode(next:Mode){setMode(next);setActivePlace(null);setActiveActivity(null);setQuery('');setDistrict('');setPanel('index');}
   function toggle(value:string, selected:string[]|null, all:string[], apply:(next:string[]|null)=>void){
     const current=selected || all;const next=current.includes(value)?current.filter(c=>c!==value):[...current,value];
     apply(next.length===all.length?null:next);
   }
-  function showPlaceFromAssistant(id:string){
+  function showPlan(plan:TripPlan){
+    setTripPlan(plan);setMode('plan');setActivePlace(null);setActiveActivity(null);setPendingPlaceId(null);
+    setQuery('');setDistrict('');setPanel(null);
+  }
+  function showPlaceFromAssistant(id:string,plan?:TripPlan){
+    if(plan){showPlan(plan);setPendingPlaceId(id);return;}
     const target=allPlaces.find(p=>p.id===id);
     if(!target)return;
     setMode(target.category==='restaurants'?'restaurants':'explore');setExploreSection('places');
@@ -153,7 +158,7 @@ function AppContent() {
     </div>
     <div className="pet-map-label"><Icon name="paw" size={16}/><span>{tx("香港寵物地圖")}</span><i/>{count(mapped.length,'markers')}</div>
     {mode==='restaurants' && <details className="cuisine-legend"><summary>{tx('菜系圖例')}</summary><div>{allCuisines.filter(c=>filteredPlaces.some(p=>(p.cuisines.length?p.cuisines:['未分類']).includes(c))).map(c=><button key={c} type="button" onClick={()=>setCuisines(cuisines?.length===1 && cuisines[0]===c?null:[c])}><i className="cuisine-swatch" style={{background:cuisineColor(c)}} aria-hidden="true"/>{tx(c)}</button>)}</div><button type="button" className="legend-reset" onClick={()=>setCuisines(null)}>{tx('全部種類')}</button></details>}
-    <div hidden={mode!=='plan'} className="plan-view"><PlanPanel cuisineOptions={allCuisines} onPlanChange={plan=>{setTripPlan(plan);setActivePlace(null);}} onSelectPlace={selectPlace}/></div>
+    <div hidden={mode!=='plan'} className="plan-view"><PlanPanel plan={tripPlan} cuisineOptions={allCuisines} onPlanChange={plan=>{if(plan)showPlan(plan);else setTripPlan(null);}} onSelectPlace={selectPlace}/></div>
     {panel!==null && mode!=='plan' && <aside id="pet-sidebar" className="pet-sidebar" aria-label={panel==='search'?tx("搜尋地點"):tx("分類索引")}>
       <div className="panel-heading"><div className="pet-heading-copy"><span className="eyebrow"><Icon name="paw" size={12}/>{tx("同毛孩一齊出發")}</span><h1>{panel==='search'?tx("搵個好去處"):mode==='restaurants'?tx("食啲乜好？"):tx("探索設施同活動")}</h1><p>{mode==='restaurants'?tx("好好食飯，毛孩都有份。"):isExplorePlaces?tx("散步、玩樂、照顧，一張地圖搵齊。"):tx("一齊學新嘢，儲多啲開心回憶。")}</p></div><PetIllustration/><button className="icon-button" aria-label={tx("收起側欄")} onClick={()=>{setPanel(null);indexRef.current?.focus();}}><Icon name="close"/></button></div>
       <div className="pet-search-row"><Icon name="search" size={18}/><input ref={searchRef} aria-label={tx("搜尋名稱或地址")} placeholder={isActivities?tx("課程名、活動名…"):tx("名稱、地址…")} value={query} onChange={e=>setQuery(e.target.value)}/>{query && <button aria-label={tx("清除搜尋")} onClick={()=>setQuery('')}>×</button>}</div>
@@ -184,7 +189,7 @@ function AppContent() {
       {activePlace && activePlace.latitude===null && !isActivities && <section className="pet-unmapped" role="status"><button className="icon-button" aria-label={tx("關閉地址提示")} onClick={()=>setActivePlace(null)}><Icon name="close" size={16}/></button><strong>{placeName(activePlace)}</strong><p>{tx("呢個地址未能可靠配對坐標，暫時唔會喺地圖落點。")}</p><a href={navigationUrl(activePlace)} target="_blank" rel="noopener noreferrer">{tx("用地址開啟導航核實 ↗")}</a></section>}
     </aside>}
     {panel===null && error && <div className="pet-map-warning" role="status">{errorText(error||tx("部分資料未能更新，請打開索引睇來源狀態。"))}</div>}
-    <Suspense fallback={null}><AssistantPanel onShowPlace={showPlaceFromAssistant} open={assistantOpen} onOpen={()=>{setAssistantOpen(true);if(window.innerWidth<800)setPanel(null);}} onClose={()=>setAssistantOpen(false)}/></Suspense>
+    <Suspense fallback={null}><AssistantPanel onShowPlan={showPlan} onShowPlace={showPlaceFromAssistant} open={assistantOpen} onOpen={()=>{setAssistantOpen(true);if(window.innerWidth<800)setPanel(null);}} onClose={()=>setAssistantOpen(false)}/></Suspense>
   </main>;
 }
 export default function App(){return <LanguageProvider><AppContent/></LanguageProvider>;}

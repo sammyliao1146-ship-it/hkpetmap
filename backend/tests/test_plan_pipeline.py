@@ -125,6 +125,9 @@ def test_chat_plan_preserves_mall_and_meal_sources_without_main_or_reviewer(monk
             response=await _chat(ChatRequest(message='Plan a restaurant and mall outing',language=language),c,None)
             assert len(model.calls)==1 and response.model=='test'
             assert {'mall','meal'}.issubset({p.id for p in response.places})
+            assert response.plan and response.plan['parking_groups'][0]['radius_m']==1000
+            assert {'mall','meal','parking:1'}=={p['id'] for p in response.plan['map_places']}
+            assert response.model_dump()['plan']['id']==response.plan['id']
             assert response.sources and 'carrier indoors' in response.answer
             assert ('Third-party' if language=='en' else '第三方') in response.answer
             assert ('No date was specified' if language=='en' else '未指定日期') in response.answer

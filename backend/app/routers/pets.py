@@ -8,7 +8,7 @@ from backend.app.data.sources import CATEGORIES, CUISINES
 
 router = APIRouter(tags=['pets'])
 
-@router.get('/health')
+@router.api_route('/health', methods=['GET', 'HEAD'])
 async def health():
     return {'status':'ok','application':'hk-petfinder'}
 
