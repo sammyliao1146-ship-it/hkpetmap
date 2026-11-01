@@ -1,4 +1,4 @@
-import {isSecretProbe} from './request-security.js';
+import {isBlockedProbe} from './request-security.js';
 import {boundedRequestBody, ORIGIN_HEADER, rejectedRequest} from './origin-security.js';
 
 const API_ORIGIN = "https://hkpetmap.onrender.com";
@@ -21,7 +21,7 @@ function browserResponse(response, request) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (isSecretProbe(url.pathname)) {
+    if (isBlockedProbe(url.pathname)) {
       return new Response('Not found', {status:404, headers:{
         'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff',
         'Content-Type':'text/plain; charset=utf-8',

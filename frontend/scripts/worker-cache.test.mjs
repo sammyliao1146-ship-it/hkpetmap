@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import {readFileSync} from 'node:fs';
-import {isSecretProbe} from '../src/request-security.js';
+import {isBlockedProbe} from '../src/request-security.js';
 
 function harness(makeResponse=()=>Response.json({items:['public']},{headers:{'Cache-Control':'public, s-maxage=300','ETag':'"rev1"'}})) {
   const rows=new Map(),pending=[];let upstream=0;
@@ -41,23 +41,29 @@ test('errors, private responses and cookies are never cached',async()=>{
   }
 });
 
-test('secret probes are rejected before any origin or static asset fetch',async()=>{
+test('secret and framework probes are rejected before any origin or static asset fetch',async()=>{
   const cases=JSON.parse(readFileSync(new URL('../../backend/tests/secret-probes.json',import.meta.url),'utf8'));
   let upstream=0,assets=0;
   globalThis.fetch=async()=>{upstream++;return Response.json({ok:true})};
   const env={ORIGIN_SHARED_SECRET:'test-worker-secret-'.repeat(3),ASSETS:{fetch:async()=>{assets++;return new Response('public asset')}}};
   const ctx={waitUntil(){}};
   for(const path of cases.blocked){
-    assert.equal(isSecretProbe(path),true,path);
-    for(const method of ['GET','POST','HEAD']){
+    assert.equal(isBlockedProbe(path),true,path);
+    for(const method of ['GET','POST','HEAD','OPTIONS']){
       const response=await worker.fetch(new Request('https://hkpetmap.com'+path,{method}),env,ctx);
       assert.equal(response.status,404,path);
       assert.equal(response.headers.get('Cache-Control'),'private, no-store');
     }
   }
   assert.equal(upstream,0);assert.equal(assets,0);
-  for(const path of cases.allowed)assert.equal(isSecretProbe(path),false,path);
+  for(const path of cases.allowed)assert.equal(isBlockedProbe(path),false,path);
   await worker.fetch(new Request('https://hkpetmap.com/api/v1/places/id?q=.env'),env,ctx);
   await worker.fetch(new Request('https://hkpetmap.com/assets/index-a1.js'),env,ctx);
   assert.equal(upstream,1);assert.equal(assets,1);
+});
+
+test('scanner words in legitimate search text do not block the API',async()=>{
+  const h=harness();
+  const result=await h.get('/api/v1/places/id?q='+encodeURIComponent('WordPress /wp-admin/install.php /debug/default/view phpinfo.php .env.dev'));
+  assert.equal(result.status,200);assert.equal(h.count(),1);
 });
