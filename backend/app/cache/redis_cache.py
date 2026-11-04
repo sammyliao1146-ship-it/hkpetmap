@@ -4,16 +4,34 @@ from collections import OrderedDict
 import json
 import logging
 import time
+import math
+from uuid import uuid4
+from typing import NamedTuple
 from typing import Any
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 logger = logging.getLogger(__name__)
+class RateDecision(NamedTuple):
+    allowed: bool
+    count: int
+    retry_after: int
+
+
 HIT_SCRIPT = """
-local count = redis.call('INCR', KEYS[1])
-if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
-return count
+local clock = redis.call('TIME')
+local now = tonumber(clock[1])*1000 + math.floor(tonumber(clock[2])/1000)
+local window = tonumber(ARGV[1])*1000
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now-window)
+local count = redis.call('ZCARD', KEYS[1])
+if count >= tonumber(ARGV[2]) then
+  local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+  return {0, count, math.max(1, math.ceil((tonumber(oldest[2])+window-now)/1000))}
+end
+redis.call('ZADD', KEYS[1], now, ARGV[3])
+redis.call('PEXPIRE', KEYS[1], window)
+return {1, count+1, 0}
 """
 
 
@@ -89,13 +107,16 @@ class MemoryCache:
         await self.set(key, b"1", ttl)
         return True
 
-    async def incr_window(self, key: str, window: int) -> int:
-        current = await self.get(key)
-        count = int(current or 0) + 1
-        entry = self._data.get(key)
-        expires = entry[0] if entry and current is not None else time.monotonic() + window
-        self._store(key, str(count).encode(), expires)
-        return count
+    async def admit(self, key: str, window: int, limit: int) -> RateDecision:
+        # No yielding I/O between read and write: atomic within this event loop.
+        raw = await self.get(key)
+        now = time.monotonic()
+        events = [t for t in json.loads(raw or b'[]') if t > now-window]
+        if len(events) >= limit:
+            return RateDecision(False, len(events), max(1, math.ceil(events[0]+window-now)))
+        events.append(now)
+        self._store(key, json.dumps(events).encode(), now+window)
+        return RateDecision(True, len(events), 0)
 
     async def aclose(self) -> None:
         if self._cleanup_handle is not None:
@@ -196,18 +217,22 @@ class RedisCache:
                 self._degraded(exc)
         return await self.fallback.set_if_absent(self._key(key), ttl)
 
-    async def hit(self, key: str, window: int) -> int:
-        """Fixed-window counter, returns the number of hits in the current window."""
+    async def admit(self, key: str, window: int, limit: int) -> RateDecision:
+        """Exact sliding log of accepted requests; rejected requests never extend it.
+
+        Redis shares the quota across processes. Outage fallback is process-local.
+        """
+        if window < 1 or limit < 1:
+            raise ValueError('Rate window and limit must be positive')
         if self.client is not None and time.monotonic() >= self._rate_retry_at:
             try:
-                # Atomic increment + initial expiry: a cancellation cannot leave an immortal key.
                 async with asyncio.timeout(.1):
-                    count = await self.client.eval(HIT_SCRIPT, 1, self._key(key), window)
-                return int(count)
+                    result = await self.client.eval(HIT_SCRIPT, 1, self._key(key), window, limit, uuid4().hex)
+                return RateDecision(bool(result[0]), int(result[1]), int(result[2]))
             except (RedisError, OSError) as exc:
                 self._rate_retry_at = time.monotonic()+30
                 self._degraded(exc)
-        return await self.fallback.incr_window(self._key(key), window)
+        return await self.fallback.admit(self._key(key), window, limit)
 
     async def aclose(self) -> None:
         if self.client is not None:

@@ -11,10 +11,11 @@ test('Worker replaces forged credentials, preserves admin authorization, and kee
   let upstream;
   const stream=new TransformStream();
   globalThis.fetch=async request=>{upstream=request;return new Response(stream.readable,{headers:{'Content-Type':'text/event-stream'}})};
-  const response=await worker.fetch(new Request(url,{method:'POST',headers:{[ORIGIN_HEADER]:'forged',Authorization:'Bearer admin'},body:'{"message":"plan"}'}),env,ctx);
+  const response=await worker.fetch(new Request(url,{method:'POST',headers:{[ORIGIN_HEADER]:'forged',Authorization:'Bearer admin','CF-Connecting-IP':'203.0.113.9','X-HKPetMap-Client-IP':'198.51.100.1'},body:'{"message":"plan"}'}),env,ctx);
   assert.equal(upstream.headers.get(ORIGIN_HEADER),env.ORIGIN_SHARED_SECRET);
   assert.equal(upstream.headers.get('Authorization'),'Bearer admin');
   assert.equal(await upstream.text(),'{"message":"plan"}');
+  assert.equal(upstream.headers.get('X-HKPetMap-Client-IP'),'203.0.113.9');
   assert.equal(upstream.redirect,'manual');
   assert.equal(response.headers.get('Content-Type'),'text/event-stream');
   const writer=stream.writable.getWriter();

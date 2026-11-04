@@ -62,3 +62,31 @@ cd frontend
 node --test scripts/*.test.mjs
 npm run build
 ```
+
+## Client identity and a shared sliding quota
+
+The Worker replaces `X-HKPetMap-Client-IP` with the incoming Cloudflare
+`CF-Connecting-IP`. Backend rate limiting trusts this field only after origin
+credential verification. Missing/malformed identities on authenticated traffic
+return 400. Local development uses the socket client address and ignores the
+custom header. Arbitrary X-Forwarded-For and session IDs never select the quota.
+IPv4/IPv6 are canonicalized; IPv4-mapped IPv6 shares the IPv4 identity.
+
+Chat, chat SSE, Plan and nearby prefill share one hashed-IP quota. The defaults
+remain 20 accepted requests before model downgrade and 60 accepted requests per
+rolling 60 seconds before rejection. Endpoint switching cannot reset the quota.
+This is per IP: users behind one NAT share a quota; it is not account identity.
+
+Redis uses an atomic Lua sliding log: Redis TIME, prune expired scores, count,
+check the hard limit, then insert one unique accepted request and refresh expiry.
+Rejected requests neither insert a record nor extend expiry. Retry-After is based
+on the oldest surviving accepted request. A separate key namespace prevents old
+fixed-window string values from conflicting with new sorted sets. Success and
+validation responses include quota limit/remaining headers; rejection is 429.
+
+On a Redis failure/timeout the same sliding-log algorithm runs in bounded memory,
+with monotonic time and expiry. **That fallback is per process only**; processes
+and instances do not share it, and state is not reconciled on Redis recovery.
+It provides degraded protection, not a strict cluster-wide limit during outages.
+The existing short Redis deadline and retry cooldown keep outages from causing
+an unbounded wait. Memory capacity eviction can also discard old quota state.

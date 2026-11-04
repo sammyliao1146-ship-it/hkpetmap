@@ -39,6 +39,8 @@ class OriginSecurityMiddleware:
             if len(supplied) != 1 or not hmac.compare_digest(supplied[0], self.secret):
                 return await reject(403, 'Forbidden')
 
+        scope.setdefault('state', {})['trusted_origin'] = self.required and not health
+
         lengths = [v for k, v in headers if k.lower() == b'content-length']
         if lengths:
             if len(lengths) != 1 or not lengths[0] or not lengths[0].isdigit():

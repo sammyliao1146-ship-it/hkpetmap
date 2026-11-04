@@ -53,6 +53,11 @@ export default {
       const headers = new Headers(request.headers);
       // Always replace caller input. This credential never appears in browser code.
       headers.set(ORIGIN_HEADER, env.ORIGIN_SHARED_SECRET);
+      // Cloudflare supplies CF-Connecting-IP; never preserve a caller's custom
+      // identity header. Backend trusts this only after checking the origin key.
+      const clientIP = request.headers.get('CF-Connecting-IP');
+      headers.delete('X-HKPetMap-Client-IP');
+      if (clientIP) headers.set('X-HKPetMap-Client-IP', clientIP);
       const response = await fetch(new Request(upstream, {
         method:request.method, headers, body, redirect:'manual', signal:request.signal,
       }));

@@ -30,15 +30,15 @@ def test_nearby_and_memory_cache_fall_back_before_the_response_deadline():
 def test_rate_limit_outage_is_bounded_and_does_not_retry_every_request():
     async def run():
         client=StalledRedis();cache=RedisCache(client,'latency')
-        assert await asyncio.wait_for(cache.hit('rate:test',60),.3)==1
+        assert (await asyncio.wait_for(cache.admit('rate:test',60,60),.3)).count==1
         for expected in range(2,10):
-            assert await asyncio.wait_for(cache.hit('rate:test',60),.1)==expected
+            assert (await asyncio.wait_for(cache.admit('rate:test',60,60),.1)).count==expected
         assert client.attempts==1
         # After cooldown, a recovered server is tried rather than disabled forever.
         cache._rate_retry_at=0
-        async def recovered(*args):return 10
+        async def recovered(*args):return [1,10,0]
         client.eval=recovered
-        assert await cache.hit('rate:test',60)==10
+        assert (await cache.admit('rate:test',60,60)).count==10
         await cache.aclose()
     asyncio.run(run())
 
@@ -78,17 +78,35 @@ def test_ui_http_answer_survives_stalled_redis_without_calling_a_model(tmp_path,
 
 
 @pytest.mark.skipif(not os.getenv('PET_TEST_REDIS_URL'),reason='Dedicated test Redis not supplied')
-def test_real_redis_rate_counter_is_atomic_and_expiry_does_not_slide():
+def test_real_redis_sliding_log_is_atomic_and_rejections_do_not_write():
     async def run():
-        cache=RedisCache.from_url(os.environ['PET_TEST_REDIS_URL'],'latency_'+uuid4().hex)
+        cache=RedisCache.from_url(os.environ['PET_TEST_REDIS_URL'],'sliding_'+uuid4().hex)
+        key='rate:sliding:test'
         try:
-            assert await cache.hit('rate:test',2)==1
-            assert await cache.client.ttl(cache._key('rate:test'))>0
-            await asyncio.sleep(1.05)
-            assert await cache.hit('rate:test',2)==2
-            assert await cache.client.ttl(cache._key('rate:test'))<=1
-            await asyncio.sleep(1.05)
-            assert await cache.hit('rate:test',2)==1
-            assert not cache._warned  # Passing through memory would not test Lua/expiry.
-        finally:await cache.aclose()
+            # Warm connections separately from the Lua contention measurement.
+            await asyncio.gather(*(cache.client.ping() for _ in range(200)))
+            results=await asyncio.gather(*(cache.admit(key,10,60) for _ in range(200)))
+            assert sum(r.allowed for r in results)==60
+            assert await cache.client.zcard(cache._key(key))==60
+            before=await cache.client.pttl(cache._key(key))
+            await asyncio.sleep(.02)
+            rejected=await cache.admit(key,10,60)
+            assert not rejected.allowed and rejected.retry_after>0
+            assert await cache.client.zcard(cache._key(key))==60
+            assert await cache.client.pttl(cache._key(key))<before
+            assert not cache._warned
+            # An expired event is removed, but a recent event survives rather
+            # than resetting the whole window at a boundary.
+            await cache.client.delete(cache._key(key))
+            sec,micro=await cache.client.time()
+            now=sec*1000+micro//1000
+            await cache.client.zadd(cache._key(key),{'expired':now-11000,'recent':now-1000})
+            result=await cache.admit(key,10,2)
+            assert result.allowed and result.count==2
+            assert await cache.client.zscore(cache._key(key),'expired') is None
+            assert await cache.client.zscore(cache._key(key),'recent') is not None
+            assert not (await cache.admit(key,10,2)).allowed
+        finally:
+            await cache.client.delete(cache._key(key))
+            await cache.aclose()
     asyncio.run(run())

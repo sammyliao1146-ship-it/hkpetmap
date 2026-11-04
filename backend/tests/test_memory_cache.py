@@ -51,7 +51,7 @@ def test_byte_capacity_and_oversized_replacement_do_not_return_stale_value():
     asyncio.run(run())
 
 
-def test_global_expiry_precedes_capacity_eviction_and_fixed_window_does_not_slide(monkeypatch):
+def test_global_expiry_precedes_capacity_eviction_and_sliding_window_keeps_recent_requests(monkeypatch):
     clock=[100.0]
     monkeypatch.setattr('backend.app.cache.redis_cache.time',SimpleNamespace(monotonic=lambda:clock[0]))
 
@@ -64,11 +64,11 @@ def test_global_expiry_precedes_capacity_eviction_and_fixed_window_does_not_slid
         assert await cache.get('live')==b'value' and await cache.get('expired') is None
         await cache.aclose()
         cache=MemoryCache()
-        assert await cache.incr_window('rate',10)==1
+        assert (await cache.admit('rate',10,2)).count==1
         clock[0]+=9
-        assert await cache.incr_window('rate',10)==2
+        assert (await cache.admit('rate',10,2)).count==2
         clock[0]+=2
-        assert await cache.incr_window('rate',10)==1
+        assert (await cache.admit('rate',10,2)).count==2
         assert await cache.set_if_absent('retry',5)
         assert not await cache.set_if_absent('retry',5)
         clock[0]+=6
