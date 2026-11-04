@@ -13,8 +13,8 @@ function harness(makeResponse=()=>Response.json({items:['public']},{headers:{'Ca
 }
 
 test('public GET is reused, query/language keys stay distinct and validators return 304',async()=>{
-  const h=harness();await h.get('/api/v1/catalog');await h.get('/api/v1/catalog');assert.equal(h.count(),1);
-  const r=await h.get('/api/v1/catalog',{headers:{'If-None-Match':'"rev1"'}});assert.equal(r.status,304);
+  const h=harness();assert.equal((await h.get('/api/v1/catalog')).headers.get('X-HKPetMap-Cache'),'MISS');assert.equal((await h.get('/api/v1/catalog')).headers.get('X-HKPetMap-Cache'),'HIT');assert.equal(h.count(),1);
+  const r=await h.get('/api/v1/catalog',{headers:{'If-None-Match':'"rev1"'}});assert.equal(r.status,304);assert.equal(r.headers.get('X-HKPetMap-Cache'),'HIT');
   await h.get('/api/v1/catalog?v=new');assert.equal(h.count(),2);
   await h.get('/api/v1/parking?language=en');await h.get('/api/v1/parking?language=zh-Hant');assert.equal(h.count(),4);
 });
@@ -28,7 +28,7 @@ test('authenticated, cookie, location, mixed-Google and personal endpoints alway
     ['/api/v1/place-summaries',{}],['/api/v1/places/restaurant:1',{}],
     ['/api/v1/assistant/conversations/session1',{}],
     ['/api/v1/plans',{method:'POST'}],['/api/v1/assistant/chat/stream',{method:'POST'}]]){
-    const n=h.count();await h.get(path,init);await h.get(path,init);assert.equal(h.count(),n+2);
+    const n=h.count();assert.equal((await h.get(path,init)).headers.get('X-HKPetMap-Cache'),'BYPASS');await h.get(path,init);assert.equal(h.count(),n+2);
   }
   assert.equal(h.rows.size,0);
 });

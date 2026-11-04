@@ -18,6 +18,12 @@ function browserResponse(response, request) {
   return response;
 }
 
+function measuredResponse(response, state) {
+  const result = new Response(response.body, response);
+  result.headers.set('X-HKPetMap-Cache', state);
+  return result;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -48,7 +54,7 @@ export default {
       const key = new Request(url.toString(), {method:"GET"});
       if (eligible) {
         const cached = await caches.default.match(key);
-        if (cached) return browserResponse(cached, request);
+        if (cached) return measuredResponse(browserResponse(cached, request), 'HIT');
       }
       const headers = new Headers(request.headers);
       // Always replace caller input. This credential never appears in browser code.
@@ -70,7 +76,7 @@ export default {
         copy.headers.delete("X-Request-ID"); // Never reuse an origin request ID for a different request.
         ctx.waitUntil(caches.default.put(key, copy).catch(() => {}));
       }
-      return response;
+      return measuredResponse(response, eligible ? 'MISS' : 'BYPASS');
     }
     return env.ASSETS.fetch(request);
   },
