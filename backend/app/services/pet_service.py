@@ -5,6 +5,7 @@ import os
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
@@ -44,6 +45,8 @@ class PetService:
         self._loaded_signature=None
         self._view_snapshot=None
         self._view_revision=None
+        self._place_by_id = {}
+        self._plan_places = None
         self._summaries=None
         self._agent_index = None
         self._agent_index_snapshot = None
@@ -296,6 +299,8 @@ class PetService:
             self._view_snapshot=self.snapshot
             self._view_revision=revision_of(self.snapshot)
             self._summaries=None
+            self._place_by_id = {p.id:p for p in self.snapshot.places} if self.snapshot else {}
+            self._plan_places = None
         return self._view_revision+'-'+self._status()
 
     def summaries(self):
@@ -308,8 +313,48 @@ class PetService:
                 'mapped':sum(p['latitude'] is not None for p in self._summaries),
                 'sources':self.snapshot.sources if self.snapshot else []}
 
+    def place_index(self):
+        self.data_revision()
+        return self._place_by_id
+
+    def plan_places(self):
+        """Pin a read-only search projection and a detail loader to one snapshot.
+
+        A reload replaces the ID index rather than mutating it. The closure keeps
+        this request's original index even across the parking and Redis awaits.
+        """
+        revision = self.data_revision()
+        index = self._place_by_id
+        if self._plan_places is None:
+            self._plan_places = tuple(MappingProxyType({
+                'id': p.id, 'category': p.category, 'name': p.name, 'name_en': p.name_en,
+                'latitude': p.latitude, 'longitude': p.longitude, 'district': p.district,
+                'address': p.address, 'address_en': p.address_en, 'source_url': str(p.source_url),
+                'pet_policy': p.pet_policy, 'cuisines': tuple(p.cuisines),
+                'restaurant_details': (MappingProxyType({'match_status': p.restaurant_details.match_status})
+                                       if p.restaurant_details else None),
+            }) for p in (self.snapshot.places if self.snapshot else ()))
+
+        def load_details(ids):
+            return {pid: index[pid].model_dump(mode='json') for pid in ids if pid in index}
+
+        return revision, self._plan_places, load_details
+
+    async def cached_detail(self, place_id):
+        revision = self.data_revision()
+        place = self._place_by_id.get(place_id)
+        if not place:
+            return None
+        # Freeze both metadata and the object before SingleFlight awaits Redis.
+        fetched, status = self.snapshot.fetched_at.isoformat(), self._status()
+        def render():
+            return {'items':[{**place.model_dump(mode='json'),'detail_loaded':True}],
+                    'total':1,'sources':[],'fetched_at':fetched,'status':status}
+        return await self.place_query_cache.get_or_create(
+            revision, {'kind':'public-detail:v1','id':place_id}, render)
+
     def place(self,place_id):
-        item=next((p for p in self.snapshot.places if p.id==place_id),None) if self.snapshot else None
+        item=self.place_index().get(place_id)
         return item.model_dump(mode='json') if item else None
 
     def catalogue(self):

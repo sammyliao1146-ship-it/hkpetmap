@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from agent.subagents.trip_planner import select_plan_stops
 from backend.app.models.plan import PlanRequest
+from backend.app.config.llm_guard import provider_unavailable
 from backend.app.data.geography import district_matches
 from backend.app.cache.place_queries import canonical_district
 
@@ -107,7 +108,7 @@ def local_areas(places, activities, request):
     return result
 
 
-def build_candidates(places, activities, parking, request, destination):
+def build_candidates(places, activities, parking, request, destination, coverage=None):
     # Once an area is selected, an 'any region' request must not mix opposite harbour shores.
     effective_region=destination.get('region',request.region) if request.region=='any' else request.region
     local=[p for p in places if has_location(p) and region_matches(p,effective_region)
@@ -118,7 +119,9 @@ def build_candidates(places, activities, parking, request, destination):
     candidates=[]
 
     def add(p, purpose, activity=None):
-        eligible=[c['id'] for c in parking if distance(p,c) <= 1000]
+        covered = coverage.get(p['id']) if coverage is not None else None
+        eligible = ([c['id'] for c in parking if c['id'] in covered] if covered is not None
+                    else [c['id'] for c in parking if distance(p,c) <= 1000])
         if not eligible:return
         item={'id':('activity:'+activity['id']) if activity else p['id'], 'place':p,
               'purpose':purpose,'parking_ids':eligible,'anchor_distance_m':round(distance(p,destination))}
@@ -223,9 +226,9 @@ def compact_candidate(item, language):
     return row
 
 
-async def prepared_areas(container, request, places, activities, parking_items, revision=None):
-    """Cache IDs/geometry only; hydrate current facts and parking vacancy on every use."""
-    def build():
+async def _area_records(container, request, places, activities, parking_items, revision):
+    """Only IDs, scores and geometry are cached. Never cache live vacancy."""
+    def build(coverage=None):
         areas=destinations(places,request.region)
         if not request.random or request.district:
             areas+=local_areas(places,activities,request)
@@ -234,7 +237,7 @@ async def prepared_areas(container, request, places, activities, parking_items, 
             if not areas:raise ValueError('The destination is not available in the selected region.')
         items=[]
         for destination in areas:
-            candidates,parking=build_candidates(places,activities,parking_items,request,destination)
+            candidates,parking=build_candidates(places,activities,parking_items,request,destination,coverage)
             if not candidates:continue
             required=set(request.interests)|{'meal'}
             purposes={c['purpose'] for c in candidates}
@@ -254,12 +257,21 @@ async def prepared_areas(container, request, places, activities, parking_items, 
         params['district']=canonical_district(request.district)
         params['kind']='plan-candidates:v1'
         params['parking_revision']=parking_revision
-        stored=await cache.get_or_create(revision,params,build)
+        async def prepare():
+            index = getattr(container, 'coverage', None)
+            covered = await index.get((revision,parking_revision), places, parking_items) if index else None
+            return await asyncio.to_thread(build, covered)
+
+        stored=await cache.get_or_create(revision,params,prepare)
     else:
         stored=build()
-    by_place={p['id']:p for p in places};by_activity={a['id']:a for a in activities};by_parking={p['id']:p for p in parking_items}
+    return stored['items']
+
+
+def _hydrate_areas(records, by_place, activities, parking_items):
+    by_activity={a['id']:a for a in activities};by_parking={p['id']:p for p in parking_items}
     prepared=[]
-    for item in stored['items']:
+    for item in records:
         candidates=[]
         for c in item['candidates']:
             if c['place_id'] not in by_place or c.get('activity_id') and c['activity_id'] not in by_activity:continue
@@ -273,22 +285,47 @@ async def prepared_areas(container, request, places, activities, parking_items, 
     return prepared
 
 
+async def prepared_areas(container, request, places, activities, parking_items, revision=None):
+    """Materialize all areas for comparisons with the full candidate pipeline."""
+    records = await _area_records(container, request, places, activities, parking_items, revision)
+    return _hydrate_areas(records, {p['id']: p for p in places}, activities, parking_items)
+
+
+async def plan_area(container, request):
+    """Choose from cached scores first. Only hydrate the winning area for this request."""
+    pets = container.pets
+    if hasattr(pets, 'plan_places'):
+        revision, places, load_details = pets.plan_places()
+    else:
+        places = pets.places()['items']
+        revision = pets.data_revision() if hasattr(pets, 'data_revision') else None
+        def load_details(ids):
+            return {p['id']: p for p in places if p['id'] in ids}
+
+    activities = pets.activities()['items']
+    parking = await container.parking.list(language=request.language, refresh=False)
+    records = await _area_records(container, request, places, activities, parking['items'], revision)
+    if not records:
+        return None, parking
+    # Random selection must happen on every request, including L1 and L2 hits.
+    if request.random:
+        best = max(r['score'][0] for r in records)
+        area = secrets.choice([r for r in records if r['score'][0] == best])
+    else:
+        area = max(records, key=lambda r: r['score'])
+    by_place = load_details({c['place_id'] for c in area['candidates']})
+    hydrated = _hydrate_areas([area], by_place, activities, parking['items'])
+    return (hydrated[0] if hydrated else None), parking
+
+
 async def create_plan(container, request: PlanRequest, selector=select_plan_stops, *, fast=False, selection_timeout=2):
-    places=container.pets.places()['items'];activities=container.pets.activities()['items']
-    revision=container.pets.data_revision() if hasattr(container.pets,'data_revision') else None
-    parking_result=await container.parking.list(language=request.language,refresh=False)
-    prepared=await prepared_areas(container,request,places,activities,parking_result['items'],revision)
-    if not prepared:
+    area, parking_result = await plan_area(container, request)
+    if area is None:
         return {'id':uuid4().hex,'status':'no_results','date':request.date.isoformat(),'region':request.region,
                 'title':'No matching outing' if request.language=='en' else '暫未搵到合適行程',
                 'summary':'No verified stops with a published car park within 1 km match these choices.' if request.language=='en' else '暫未有符合條件、而且距離已收錄停車場1公里內嘅地點。',
                 'parking_groups':[],'map_places':[],'warnings':[],'sources':[]}
-    max_coverage=max(x[0][0] for x in prepared)
-    viable=[x for x in prepared if x[0][0]==max_coverage]
-    if request.random:
-        _,destination,candidates,parking=secrets.choice(viable)
-    else:
-        _,destination,candidates,parking=max(viable,key=lambda x:x[0])
+    _,destination,candidates,parking=area
     candidates=prefer_single_parking(candidates,parking,destination)
     agent_payload=request.model_dump(mode='json')
     compact=[compact_candidate(c,request.language) for c in selection_shortlist(candidates)]
@@ -297,7 +334,7 @@ async def create_plan(container, request: PlanRequest, selector=select_plan_stop
         async with asyncio.timeout(selection_timeout if fast else 100):
             selected_ids=await selector(agent_payload,destination,compact,container.settings)
     except Exception:
-        if not fast:
+        if not fast and not provider_unavailable():
             raise
         # Same validated candidate set and parking checks; never fabricate a route.
         degraded=True
@@ -318,7 +355,7 @@ async def create_plan(container, request: PlanRequest, selector=select_plan_stop
     groups,uncovered=group_by_parking(selected,parking)
     english=request.language=='en';warnings=[]
     if degraded:
-        warnings.append('The AI selection was unavailable within the time budget. This is a basic itinerary from saved, parking-covered places; no live route or opening hours were verified.' if english else 'AI 未能喺時限內完成選點；以下係按已收錄地點及停車場覆蓋整理嘅基本行程，未核實即時路線或營業時間。')
+        warnings.append('AI selection was unavailable within the time budget. This itinerary uses saved places with parking coverage. Live routes and opening hours are unverified.' if english else 'AI 暫時未能選點。以下係按已收錄地點及停車場覆蓋整理嘅基本行程，未核實即時路線或營業時間。')
     for purpose in required:
         if not any(s['purpose']==purpose for g in groups for s in g['stops']):
             warnings.append((f'No matching {purpose} stop with parking coverage was found.' if english else f'暫未搵到有停車場覆蓋嘅 {purpose} 地點。'))

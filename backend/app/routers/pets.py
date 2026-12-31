@@ -37,11 +37,10 @@ async def places(mode: Literal['restaurants','facilities'] | None = None,
 
 @router.get('/places/{place_id:path}')
 async def place_detail(place_id: str, c: Container = Depends(get_container)):
-    item=c.pets.place(place_id)
+    item=await c.pets.cached_detail(place_id)
     if item is None:
         raise HTTPException(404,'暫時搵唔到呢個場地。')
-    return {'status':c.pets._status(),'fetched_at':c.pets.snapshot.fetched_at.isoformat(),
-            'items':[{**item,'detail_loaded':True}],'total':1,'sources':[]}
+    return item
 
 @router.get('/activities')
 async def activities(category: str='', q: str=Query(default='',max_length=200), district: str='', c: Container = Depends(get_container)):

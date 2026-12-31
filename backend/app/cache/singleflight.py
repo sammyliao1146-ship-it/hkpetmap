@@ -1,5 +1,6 @@
 """Coalesce overlapping reads without sharing results beyond the request's lifetime."""
 import asyncio
+from backend.app.observability.metrics import inc
 
 
 class SingleFlight:
@@ -9,6 +10,7 @@ class SingleFlight:
 
     async def run(self, key, factory):
         task = self.pending.get(key)
+        inc('singleflight', role='follower' if task is not None else 'leader')
         if task is None:
             if len(self.pending) >= self.capacity:
                 return await factory()

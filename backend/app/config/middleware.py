@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from backend.app.config.settings import Settings
 from backend.app.config.request_security import is_blocked_probe
 from backend.app.config.origin_security import OriginSecurityMiddleware
+from backend.app.observability.metrics import HTTPMetricsMiddleware
 
 logger = logging.getLogger("hkpet.access")
 RATE_LIMITED_PATHS = ("/assistant/chat", "/assistant/chat/stream", "/assistant/prefill", "/plans")
@@ -47,6 +48,7 @@ def register_middleware(app: FastAPI, settings: Settings, api_prefix: str) -> No
             # One quota for Chat, SSE, Plan and nearby prefill; no user-controlled
             # session ID or arbitrary forwarded header can reset it.
             identity = hashlib.sha256(client.encode()).hexdigest()
+            request.state.llm_identity = identity
             decision = await container.cache.admit(f'rate:sliding:v1:assistant:{identity}',
                 settings.chat_rate_window_seconds, settings.chat_rate_hard_limit)
             if not decision.allowed:
@@ -60,7 +62,7 @@ def register_middleware(app: FastAPI, settings: Settings, api_prefix: str) -> No
         response = await call_next(request)
         # Dynamic/private content never enters a shared CDN cache, including errors.
         api_path=path[len(api_prefix):] if path.startswith(api_prefix) else ''
-        if response.status_code>=400 or request.method!='GET' or api_path.startswith(('/assistant/','/plans','/places')):
+        if response.status_code>=400 or request.method!='GET' or api_path.startswith(('/assistant/','/plans','/places','/geo/','/bookings/')):
             if 'no-store' not in response.headers.get('cache-control',''):
                 response.headers['Cache-Control']='private, no-store'
         elif 'cache-control' not in response.headers:
@@ -81,7 +83,8 @@ def register_middleware(app: FastAPI, settings: Settings, api_prefix: str) -> No
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     origins = list(dict.fromkeys([*settings.cors_origins, 'https://hkpetmap.com', 'https://www.hkpetmap.com']))
     app.add_middleware(CORSMiddleware, allow_origins=origins,
-                       allow_methods=["GET", "POST"], allow_headers=["Content-Type"],
+                       allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Authorization", "Idempotency-Key"],
                        expose_headers=["X-Request-ID"])
-    # Last registered runs first, before CORS, rate limiting and JSON parsing.
+    # Only the path-agnostic metrics wrapper runs before the origin check.
     app.add_middleware(OriginSecurityMiddleware, settings=settings, api_prefix=api_prefix)
+    app.add_middleware(HTTPMetricsMiddleware)

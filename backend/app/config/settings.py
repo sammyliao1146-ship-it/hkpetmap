@@ -15,6 +15,18 @@ class Settings:
     base_url: str
     cors_origins: list[str]
     database_url: str = field(default="", repr=False)
+    platform_database_url: str = field(default="", repr=False)
+    postgis_enabled: bool = False
+    async_bookings_enabled: bool = False
+    metrics_host: str = '127.0.0.1'
+    metrics_port: int = 0
+    llm_per_ip: int = 2
+    llm_rpm: int = 0
+    llm_tpm: int = 0
+    llm_output_reserve: int = 1024
+    llm_call_timeout_seconds: float = 15
+    llm_failure_threshold: int = 5
+    llm_cooldown_seconds: int = 30
     trace_admin_token: str = field(default="", repr=False)
     origin_shared_secret: str = field(default="", repr=False)
     origin_auth_required: bool = False
@@ -46,6 +58,17 @@ class Settings:
     web_search_base_url: str = ''
 
     def __post_init__(self):
+        if self.async_bookings_enabled and not self.platform_database_url:
+            raise ValueError('PET_ASYNC_BOOKINGS requires PET_PLATFORM_DATABASE_URL')
+        if not 0 < self.llm_call_timeout_seconds <= 300:
+            raise ValueError('LLM_CALL_TIMEOUT_SECONDS must be in (0, 300]')
+        if not 0 <= self.metrics_port <= 65535:
+            raise ValueError('METRICS_PORT must be between 0 and 65535')
+        if min(self.llm_rpm, self.llm_tpm) < 0 or min(self.llm_per_ip, self.llm_output_reserve,
+                self.llm_failure_threshold, self.llm_cooldown_seconds) < 1:
+            raise ValueError('Model quotas must be nonnegative and concurrency, reserve and breaker limits positive')
+        if self.postgis_enabled and not self.platform_database_url:
+            raise ValueError('PET_POSTGIS requires PET_PLATFORM_DATABASE_URL')
         if self.origin_shared_secret and (len(self.origin_shared_secret) < 32 or not self.origin_shared_secret.isascii()):
             raise ValueError('ORIGIN_SHARED_SECRET must contain at least 32 ASCII characters')
         if not 1 <= self.max_request_body_bytes <= 16_777_216:
@@ -73,6 +96,18 @@ def get_settings() -> Settings:
     load_dotenv(PROJECT_ROOT / ".env", override=False)
     return Settings(
         database_url=os.getenv("DATABASE_URL", ""),
+        platform_database_url=os.getenv("PET_PLATFORM_DATABASE_URL", ""),
+        postgis_enabled=os.getenv("PET_POSTGIS", "false").lower() in {"1","true","yes"},
+        async_bookings_enabled=os.getenv('PET_ASYNC_BOOKINGS', 'false').lower() in {'1','true','yes'},
+        metrics_host=os.getenv('METRICS_HOST', '127.0.0.1'),
+        metrics_port=int(os.getenv('METRICS_PORT', '0')),
+        llm_per_ip=int(os.getenv('LLM_PER_IP', '2')),
+        llm_rpm=int(os.getenv('LLM_RPM', '0')),
+        llm_tpm=int(os.getenv('LLM_TPM', '0')),
+        llm_output_reserve=int(os.getenv('LLM_OUTPUT_RESERVE', '1024')),
+        llm_call_timeout_seconds=float(os.getenv('LLM_CALL_TIMEOUT_SECONDS', '15')),
+        llm_failure_threshold=int(os.getenv('LLM_FAILURE_THRESHOLD', '5')),
+        llm_cooldown_seconds=int(os.getenv('LLM_COOLDOWN_SECONDS', '30')),
         trace_admin_token=os.getenv("TRACE_ADMIN_TOKEN", ""),
         origin_shared_secret=os.getenv('ORIGIN_SHARED_SECRET', ''),
         origin_auth_required=os.getenv('ORIGIN_AUTH_REQUIRED', os.getenv('RENDER', 'false')).lower() in {'true','1','yes'},

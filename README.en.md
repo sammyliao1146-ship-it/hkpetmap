@@ -2,6 +2,8 @@
 
 [繁體中文](./README.md)
 
+[Backend platform and local demo](./docs/BACKEND_PLATFORM.md) covers first-party bookings, Redis Streams, geospatial search and cache invalidation.
+
 **Live site: <https://hkpetmap.com>** (currently running)
 
 A pet-friendly map for Hong Kong. Find dog-friendly restaurants, pet facilities and activities, with a bilingual interface, outing planner and an optional AI pet assistant.

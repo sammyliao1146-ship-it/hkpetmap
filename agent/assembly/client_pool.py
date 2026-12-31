@@ -8,6 +8,7 @@ import hashlib
 import time
 
 from openai import AsyncOpenAI
+from backend.app.config.llm_guard import GuardedHTTPClient
 
 CLIENT_TTL_SECONDS = 500
 _pool: dict[tuple, list] = {}
@@ -39,7 +40,8 @@ def get_client(api_key: str, base_url: str, timeout: float, *, ttl: float = CLIE
     key = _key(api_key, base_url)
     entry = _pool.get(key)
     if entry is None or entry[1] is not loop:
-        entry = [AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0), loop, now]
+        entry = [AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0,
+                             http_client=GuardedHTTPClient()), loop, now]
         _pool[key] = entry
     entry[2] = now
     return entry[0].with_options(timeout=timeout)

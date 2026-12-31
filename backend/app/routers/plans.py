@@ -6,6 +6,7 @@ from copy import copy
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.app.config.container import Container
+from backend.app.config.llm_guard import model_slot
 from backend.app.config.dependencies import get_container
 from backend.app.models.plan import PlanRequest
 from backend.app.services.outing_plan import create_plan, options
@@ -25,13 +26,15 @@ async def plan(payload: PlanRequest, request: Request, container: Container=Depe
         raise HTTPException(503,'The outing planner is not configured yet.')
     try:
         async with asyncio.timeout(container.settings.agent_request_timeout_seconds):
-            async with container.llm_gate.slot(degraded=getattr(request.state,'rate_limited',False)) as full:
+            async with model_slot(container, request) as full:
                 if not full:
                     container=copy(container)
                     container.settings=replace(container.settings,model=container.settings.fallback_model,plan_model=container.settings.fallback_model)
                 return await create_plan(container,payload)
     except TimeoutError as exc:
         raise HTTPException(503,'The outing planner is busy. Please try again shortly.') from exc
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from exc
     except Exception as exc:

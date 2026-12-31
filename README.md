@@ -2,6 +2,8 @@
 
 [English](./README.en.md)
 
+[後端平台架構、活動預約與本機測試](./docs/BACKEND_PLATFORM.md)　新增平台場次、Redis Streams、PostGIS 及跨實例快取更新。
+
 **線上網站：<https://hkpetmap.com>**（目前正在運行）
 
 香港寵物友善地圖，集中搜尋狗友善餐廳、寵物設施及活動，提供中英雙語介面、行程規劃和可選的 AI 寵物助手。

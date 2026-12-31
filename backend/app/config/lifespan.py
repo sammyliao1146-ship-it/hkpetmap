@@ -1,20 +1,42 @@
 """Web processes read published snapshots; they never fetch upstream datasets."""
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager,suppress
 from fastapi import FastAPI
 from backend.app.config.container import build_container
 from backend.app.config.settings import get_settings
+from backend.app.observability.metrics import exporter
 from backend.app.observability.store import ConversationStore
-import os
 
-async def snapshot_reader(container):
+
+async def watch_publications(cache, wake):
+    """A lossy wakeup is safe because the reader always polls the revision too."""
+    while True:
+        try:
+            async with cache.client.pubsub() as pubsub:
+                await pubsub.subscribe(cache._key('snapshot:published'))
+                wake.set()  # catch publications missed before subscribe or on reconnect
+                while True:
+                    if await pubsub.get_message(ignore_subscribe_messages=True,timeout=2):
+                        wake.set()
+        except Exception as exc:
+            logging.getLogger(__name__).warning('Snapshot subscription interrupted: %s',type(exc).__name__)
+            await asyncio.sleep(5)
+
+
+async def snapshot_reader(container, wake=None):
+    wake = wake or asyncio.Event()
     while True:
         try:
             await container.pets.reload_if_changed()
         except Exception:
             logging.getLogger(__name__).exception('Snapshot reload failed; keeping the last loaded data')
-        await asyncio.sleep(container.settings.snapshot_poll_seconds)
+        try:
+            await asyncio.wait_for(wake.wait(), container.settings.snapshot_poll_seconds)
+        except TimeoutError:
+            pass
+        wake.clear()
 
 async def warm_conversations(container):
     # Opening the pool and schema is not charged to the first user's response.
@@ -45,12 +67,20 @@ async def lifespan(app:FastAPI):
     owned = not getattr(app.state,'container',None)
     container=getattr(app.state,'container',None) or await build_container(get_settings())
     app.state.container=container
-    reader=asyncio.create_task(snapshot_reader(container),name='pet-snapshot-reader')
+    wake = asyncio.Event()
+    cache = getattr(container, 'cache', None)
+    watcher = (asyncio.create_task(watch_publications(cache,wake),name='snapshot-listener')
+               if hasattr(getattr(cache,'client', None), 'pubsub') else None)
+    reader=asyncio.create_task(snapshot_reader(container,wake),name='pet-snapshot-reader')
     warmer=asyncio.create_task(warm_conversations(container),name='conversation-pool-warmup')
     photos=asyncio.create_task(warm_photos(),name='local-photo-variants') if owned else None
     try:
-        yield
+        with exporter(getattr(container, 'settings', None)):
+            yield
     finally:
+        if watcher:
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):await watcher
         reader.cancel()
         with suppress(asyncio.CancelledError):await reader
         warmer.cancel()

@@ -21,6 +21,7 @@ from agent.data.featured_answer import is_simple_nearby, render_nearby
 from agent.data.saved_lookup import saved_lookup
 from agent.data.fast_answers import fast_answer
 from backend.app.config.container import Container
+from backend.app.config.llm_guard import model_slot
 from backend.app.config.dependencies import get_container
 from backend.app.cache.place_queries import QUERY_CACHE_VERSION, QUERY_TTL
 from backend.app.observability.trace import TurnTrace, current_trace
@@ -276,19 +277,24 @@ async def _handle(payload: ChatRequest, request: Request, container: Container, 
                 history = await memory.load(payload.session_id)
         except TimeoutError:
             logger.warning('conversation_memory_read_timeout')
-    english = payload.language == 'en'
-    try:
-        async with container.llm_gate.slot(degraded=getattr(request.state, "rate_limited", False)) as full:
-            if not full:
-                # Lightweight lane: swap in the cheapest model for answering and web research.
-                s = container.settings
-                container = copy.copy(container)
-                container.settings = dataclasses.replace(s, model=s.fallback_model, web_search_model=s.fallback_model,plan_model=s.fallback_model)
-            response = await _chat(payload, container, history, on_delta)
-            response.degraded = not full
-    except TimeoutError as exc:
-        raise HTTPException(503, "The assistant is busy. Please try again shortly." if english else "毛孩助手而家好多人用，請稍後再試。",
-                            headers={"Retry-After": "5"}) from exc
+    # Request authentication, rate limits, tracing and memory still wrap this path.
+    turns = history or [item.model_dump() for item in payload.history]
+    quick = await fast_answer(payload.message, turns, _access(container), payload.language)
+    if quick:
+        response = ChatResponse(**quick, model='saved-data')
+    else:
+        response = None
+        # Both cache hits and fresh featured lookups are model-free. Only the
+        # fallback needs a model slot, even when both lanes are saturated.
+        if payload.origin and is_simple_nearby(payload.message):
+            try:
+                value = await _nearby_featured(container, payload.origin, payload.language)
+                response = ChatResponse(answer=value['answer'], model='featured-cache',
+                                        places=value['places'], sources=value.get('sources', []))
+            except Exception:
+                logger.exception('Featured nearby lookup failed; using the assistant')
+        if response is None:
+            response = await _model_turn(payload, request, container, turns, on_delta)
     if memory and response.answer != blocked_reply(payload.language):
         try:
             async with asyncio.timeout(.15):
@@ -298,23 +304,30 @@ async def _handle(payload: ChatRequest, request: Request, container: Container, 
     return response
 
 
+async def _model_turn(payload, request, container, history, on_delta):
+    english = payload.language == 'en'
+    try:
+        async with model_slot(container, request) as full:
+            if not full:
+                # Lightweight lane: swap in the cheapest model for answering and web research.
+                s = container.settings
+                container = copy.copy(container)
+                container.settings = dataclasses.replace(s, model=s.fallback_model, web_search_model=s.fallback_model,plan_model=s.fallback_model)
+            response = await _chat(payload, container, history, on_delta)
+            response.degraded = not full or response.degraded or response.model == 'saved-plan-fallback'
+            return response
+    except TimeoutError as exc:
+        raise HTTPException(503, "The assistant is busy. Please try again shortly." if english else "毛孩助手而家好多人用，請稍後再試。",
+                            headers={"Retry-After": "5"}) from exc
+
+
 async def _chat(payload: ChatRequest, container: Container, memory_history: list[dict] | None, on_delta=None) -> ChatResponse:
     english = payload.language == 'en'
     settings = container.settings
-    history=memory_history or [item.model_dump() for item in payload.history]
-    quick=await fast_answer(payload.message,history,_access(container),payload.language)
-    if quick:
-        return ChatResponse(**quick,model='saved-data')
     if not settings.api_key or not settings.model:
         raise HTTPException(status_code=503, detail="The assistant is not configured yet. Set the model API key in the backend .env file." if english else "毛孩助手未設定模型密鑰，請喺後端 .env 設定。")
     if not settings.intent_model:
         raise HTTPException(503, 'Intent classifier model is not configured.' if english else '意圖分類模型未設定。')
-    if payload.origin and is_simple_nearby(payload.message):
-        try:
-            value = await _nearby_featured(container, payload.origin, payload.language)
-            return ChatResponse(answer=value['answer'], model='featured-cache', places=value['places'], sources=value.get('sources',[]))
-        except Exception:
-            logger.exception('Featured nearby lookup failed; using the assistant')
     history=memory_history or [item.model_dump() for item in payload.history]
     local_plan=simple_plan_intent(payload.message,history)
     try:

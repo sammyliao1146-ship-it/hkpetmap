@@ -5,6 +5,7 @@ import time
 import uuid
 
 from agents import RunHooks
+from backend.app.observability.metrics import observe
 
 current_trace = ContextVar('pet_chat_trace', default=None)
 
@@ -61,6 +62,9 @@ class TurnTrace:
     def finish(self, status, response=None, error=None):
         self.status = status
         self.duration_ms = round((time.perf_counter()-self.started)*1000, 2)
+        observe('agent_duration_seconds', self.duration_ms / 1000, status=status)
+        if self.first_token_ms is not None:
+            observe('agent_first_output_seconds', self.first_token_ms / 1000)
         if response is not None:
             self.answer, self.model = response.answer, response.model
             self.routing = response.routing.model_dump() if response.routing else None

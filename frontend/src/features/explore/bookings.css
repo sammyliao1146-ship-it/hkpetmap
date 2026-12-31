@@ -1,0 +1,12 @@
+.booking-list { padding:14px; margin:0 0 18px; background:var(--pet-green-soft); border-radius:16px; color:var(--pet-ink); font-size:13px; }
+.booking-list header,.booking-list form,.booking-list article div { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.booking-list h2 { font-size:15px; margin:0; }
+.booking-list input { flex:1; min-width:120px; padding:9px; border:1px solid #bdcdbb; border-radius:10px; font-size:14px; }
+.booking-list form,.booking-list details { margin-top:10px; }
+.booking-list article { display:grid; gap:6px; margin-top:12px; padding:12px; border-radius:12px; background:var(--pet-paper); overflow-wrap:anywhere; }
+.booking-list small { font-size:12px; color:#526550; }
+.booking-list button { background:var(--pet-paper); color:var(--pet-ink); border:1px solid #cedbc9; border-radius:9px; padding:8px 10px; font-size:12px; font-weight:600; cursor:pointer; }
+.booking-list .reserve { background:var(--pet-green); color:white; border-color:var(--pet-green); }
+.booking-list button:disabled { opacity:.6; cursor:default; }
+.booking-list [role=alert] { color:#933813; }
+.booking-list summary { cursor:pointer; }

@@ -1,0 +1,69 @@
+name: hkpetmap-platform
+x-service: &service
+  build:
+    context: .
+    dockerfile: Dockerfile.platform
+  image: hkpetmap-platform:local
+  environment: &platform_env
+    PET_PLATFORM_DATABASE_URL: "postgresql://pet:${PET_LOCAL_PASSWORD:?Set PET_LOCAL_PASSWORD}@db:5432/petmap"
+    PET_POSTGIS: "true"
+    REDIS_URL: redis://redis:6379/0
+    CACHE_PREFIX: hkpet-demo
+    PET_ASYNC_BOOKINGS: "${PET_ASYNC_BOOKINGS:-false}"
+    LLM_PER_IP: "${LLM_PER_IP:-2}"
+    LLM_RPM: "${LLM_RPM:-0}"
+    LLM_TPM: "${LLM_TPM:-0}"
+    LLM_OUTPUT_RESERVE: "${LLM_OUTPUT_RESERVE:-1024}"
+    LLM_CALL_TIMEOUT_SECONDS: "${LLM_CALL_TIMEOUT_SECONDS:-15}"
+    LLM_FAILURE_THRESHOLD: "${LLM_FAILURE_THRESHOLD:-5}"
+    LLM_COOLDOWN_SECONDS: "${LLM_COOLDOWN_SECONDS:-30}"
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_USER: pet
+      POSTGRES_DB: petmap
+      POSTGRES_PASSWORD: "${PET_LOCAL_PASSWORD:?Set PET_LOCAL_PASSWORD}"
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pet -d petmap"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server","--appendonly","yes","--maxmemory-policy","noeviction"]
+    volumes: ["redisdata:/data"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  migrate:
+    <<: *service
+    command: ["python","-m","scripts.platform_ops","migrate"]
+    depends_on:
+      db: {condition: service_healthy}
+  api:
+    <<: *service
+    environment:
+      <<: *platform_env
+      BAI_API_KEY: "${BAI_API_KEY:-}"
+      BAI_BASE_URL: "${BAI_BASE_URL:-https://api.b.ai/v1}"
+      BAI_MODEL: "${BAI_MODEL:-gpt-5.4-mini}"
+      INTENT_MODEL: "${INTENT_MODEL:-gpt-5.4-nano}"
+      FALLBACK_MODEL: "${FALLBACK_MODEL:-gpt-5.4-nano}"
+    ports: ["127.0.0.1:8001:8001"]
+    depends_on:
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+  worker:
+    <<: *service
+    command: ["python","-m","scripts.platform_ops","worker"]
+    restart: on-failure
+    depends_on:
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+volumes:
+  pgdata:
+  redisdata:

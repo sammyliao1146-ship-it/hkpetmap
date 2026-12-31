@@ -1,12 +1,14 @@
 """Bounded per-process L1 plus shared Redis results for public saved-place queries."""
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 
 from backend.app.cache.redis_cache import MemoryCache
 from backend.app.cache.singleflight import SingleFlight
 from backend.app.data.geography import DISTRICTS, REGION_ALIASES
+from backend.app.observability.metrics import inc
 
 logger = logging.getLogger(__name__)
 QUERY_TTL = 600
@@ -36,6 +38,7 @@ class PlaceQueryCache:
     async def get_or_create(self, revision, parameters, factory):
         key = self.key(revision, parameters)
         raw = await self.local.get(key)
+        inc('cache_requests', layer='l1', outcome='hit' if raw is not None else 'miss')
         if raw is not None:
             return json.loads(raw)
 
@@ -50,8 +53,12 @@ class PlaceQueryCache:
                     value = await self.shared.get_json(key)
             except (TimeoutError, OSError, ValueError, TypeError):
                 logger.warning('place_query_cache_read_unavailable')
-            if not isinstance(value, dict) or not isinstance(value.get('items'), list):
+            hit = isinstance(value, dict) and isinstance(value.get('items'), list)
+            inc('cache_requests', layer='l2', outcome='hit' if hit else 'miss')
+            if not hit:
                 value = factory()
+                if inspect.isawaitable(value):
+                    value = await value
                 try:
                     async with asyncio.timeout(.1):
                         await self.shared.set_json(key, value, QUERY_TTL)

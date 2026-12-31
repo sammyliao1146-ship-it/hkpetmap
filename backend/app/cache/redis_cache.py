@@ -10,6 +10,7 @@ from typing import NamedTuple
 from typing import Any
 
 from redis.asyncio import Redis
+from backend.app.observability.metrics import inc
 from redis.exceptions import RedisError
 
 logger = logging.getLogger(__name__)
@@ -145,6 +146,7 @@ class RedisCache:
         return f"{self.prefix}:{key}"
 
     def _degraded(self, exc: Exception) -> None:
+        inc('redis_fallback')
         if not self._warned:
             logger.warning("Redis unavailable, using in-process cache: %s", type(exc).__name__)
             self._warned = True
@@ -198,6 +200,7 @@ class RedisCache:
                 async with self.client.pipeline(transaction=True) as pipe:
                     pipe.set(self._key('snapshot:v1'),payload,ex=ttl)
                     pipe.set(self._key('snapshot:revision'),revision.encode(),ex=ttl)
+                    pipe.publish(self._key('snapshot:published'), revision)
                     await pipe.execute()
                 return
             except (RedisError,OSError) as exc:

@@ -1,0 +1,42 @@
+groups:
+  - name: hkpet-platform
+    interval: 15s
+    rules:
+      - alert: HKPetExporterDown
+        expr: up{job=~"hkpet-api|hkpet-worker"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Prometheus cannot reach {{ $labels.job }} on {{ $labels.instance }}'
+      - alert: HKPetInventoryMismatch
+        expr: hkpet_inventory_mismatch > 0
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: 'Seat totals differ from active reservations in {{ $value }} sessions'
+          description: 'Run python -m scripts.platform_ops status to identify the affected events.'
+      - alert: HKPetDeadLetters
+        expr: hkpet_queue_depth{queue="dead"} > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $value }} delivery events exhausted retries'
+          description: 'Investigate the failed Inbox write before replaying its message ID.'
+      - alert: HKPetQueueDelayed
+        expr: hkpet_queue_oldest_seconds{queue=~"bookings|expiry"} > 30 or hkpet_queue_oldest_seconds{queue="outbox"} > 120
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: 'The oldest {{ $labels.queue }} item has waited {{ $value }} seconds'
+      - alert: HKPetQueueSampleFailed
+        expr: hkpet_queue_depth != hkpet_queue_depth
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 'The worker cannot sample the {{ $labels.queue }} queue'
+      - alert: HKPetProviderUnavailable
+        expr: hkpet_llm_circuit_open == 1 and on(job, instance) sum by (job, instance) (increase(hkpet_llm_requests_total{outcome="open"}[2m])) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 'The model circuit is open and requests are being rejected'

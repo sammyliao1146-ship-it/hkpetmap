@@ -10,6 +10,7 @@ import {navigationUrl, safeExternal} from './features/map/venue-links';
 const AssistantPanel = lazy(() => import('./features/assistant/AssistantPanel'));
 import { LanguageProvider, useLanguage } from './language';
 import ExploreCategories, {groupedCategory} from './features/explore/ExploreCategories';
+import Bookings from './features/explore/Bookings';
 import PlanPanel from './features/plan/PlanPanel';
 import type {TripPlan} from './api/plans';
 import './pet.css';
@@ -175,6 +176,7 @@ function AppContent() {
         {isActivities && <section className="pet-filters"><div className="explore-activity-heading"><h2>{tx('活動種類')}</h2><button className="explore-activity-refresh" type="button" disabled={activitiesPending} onClick={()=>void refreshActivities()}>{tx(activitiesPending?'更新活動中…':'更新活動')}</button></div><label className="pet-district">{tx("活動種類")}<select value={activityCategory} onChange={e=>{setActivityCategory(e.target.value);void refreshActivities();}}><option value="">{tx("全部活動")}</option>{Array.from(new Set((activities?.items||[]).map(a=>a.category))).map(c=><option key={c} value={c}>{tx(c)}</option>)}</select></label><p className="muted">{tx("公開活動資料・實際安排同名額以主辦方為準")}</p><p className="muted">{tx('點擊活動目錄或更新按鈕時讀取最新資料。')}</p></section>}
         </div></details>}
         {error && <p className="inline-error" role="alert">{errorText(error)}<button onClick={()=>setRevision(n=>n+1)}>{tx("再試")}</button></p>}
+        {isActivities && <Bookings/>}
         <div className="pet-section-heading"><h2>{isActivities?tx("公開課程同活動"):tx("地點列表")}</h2><span>{count(total,'results')}</span></div>
         {(loading||activitiesPending) && <p className="pet-empty" role="status">{tx("讀緊資料，等一等…")}</p>}
         {!loading && !activitiesPending && total===0 && <div className="pet-empty"><Icon name="search" size={28}/><p>{places?.status==='not_synced'?tx("暫未有資料快照，請先執行同步任務。"):tx("呢個篩選暫時未有結果，試吓其他地區或分類。")}</p><small>{tx("未有記錄唔代表已滿，亦唔代表冇呢類場地。")}</small></div>}
